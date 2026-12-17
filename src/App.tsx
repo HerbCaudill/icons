@@ -11,6 +11,7 @@ import { iconSearchIndexes, iconSets, iconSizeOptions, iconStrokeOptions } from 
 import { filterIcons } from "@/lib/filterIcons"
 import { readIconSet } from "@/lib/readIconSet"
 import { saveIconSet } from "@/lib/saveIconSet"
+import { useTabState } from "@/lib/useTabState"
 import type { IconSet } from "@/lib/types"
 
 /** Browse an entire collection and copy an icon name with one click. */
@@ -19,11 +20,11 @@ export function App(
   _props: Props,
 ) {
   const [set, setSet] = useState<IconSet>(readIconSet)
-  const [query, setQuery] = useState("")
+  const [query, setQuery] = useTabState("icons:query", "", isString)
   const [message, setMessage] = useState("")
-  const [iconColor, setIconColor] = useState("#454545")
-  const [iconSize, setIconSize] = useState(48)
-  const [iconStroke, setIconStroke] = useState(2)
+  const [iconColor, setIconColor] = useTabState("icons:color", "#454545", isHexColor)
+  const [iconSize, setIconSize] = useTabState<number>("icons:size", 48, isSizeOption)
+  const [iconStroke, setIconStroke] = useTabState<number>("icons:stroke", 2, isStrokeOption)
   const filterRef = useRef<HTMLInputElement>(null)
   const collection = iconSets[set]
   const results = filterIcons(iconSearchIndexes[set], query)
@@ -215,6 +216,38 @@ export function App(
       <UpdateNotice />
     </div>
   )
+}
+
+/** Whether a stored search is usable. */
+function isString(
+  /** Stored value. */
+  value: unknown,
+): value is string {
+  return typeof value === "string"
+}
+
+/** Whether a stored color is a complete six-digit hex color. */
+function isHexColor(
+  /** Stored value. */
+  value: unknown,
+): value is string {
+  return typeof value === "string" && /^#[\da-f]{6}$/.test(value)
+}
+
+/** Whether a stored size is still offered. */
+function isSizeOption(
+  /** Stored value. */
+  value: unknown,
+): value is number {
+  return iconSizeOptions.some(option => option === value)
+}
+
+/** Whether a stored stroke width is still offered. */
+function isStrokeOption(
+  /** Stored value. */
+  value: unknown,
+): value is number {
+  return iconStrokeOptions.some(option => option === value)
 }
 
 type Props = Record<string, never>

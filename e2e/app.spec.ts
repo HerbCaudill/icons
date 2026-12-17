@@ -38,6 +38,33 @@ test("remembers the global icon set after reloading", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Copy alarm-clock", exact: true })).toBeVisible()
 })
 
+test("keeps the search and icon appearance when the page reloads, as app updates do", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/")
+  const filter = page.getByRole("searchbox", { name: "Filter icons" })
+  await filter.fill("arrow-left")
+  await page.getByRole("radio", { name: "72px", exact: true }).check()
+  await page.getByRole("radio", { name: "1.5", exact: true }).check()
+  await page.getByRole("button", { name: "Icon color", exact: true }).click()
+  await page.getByRole("button", { name: "blue-500", exact: true }).click()
+  await page.keyboard.press("Escape")
+  await page.reload()
+  await expect(filter).toHaveValue("arrow-left")
+  await expect(filter).toBeFocused()
+  const icon = page.getByRole("button", { name: "Copy arrow-left", exact: true })
+  await expect(icon).toHaveCSS("color", "rgb(43, 127, 255)")
+  await expect(icon.locator("svg")).toHaveCSS("width", "72px")
+  await expect(icon.locator("path")).toHaveCSS("stroke-width", "1.5px")
+
+  // A new visit still starts from the defaults.
+  const fresh = await context.newPage()
+  await fresh.goto("/")
+  await expect(fresh.getByRole("searchbox", { name: "Filter icons" })).toHaveValue("")
+  await expect(fresh.getByRole("radio", { name: "48px", exact: true })).toBeChecked()
+})
+
 test("uses Tabler when the stored set is invalid or storage is unavailable", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("icons:set", "obsolete"))
   await page.goto("/")

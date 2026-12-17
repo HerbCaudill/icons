@@ -4,7 +4,9 @@ import { defineConfig } from "oxlint"
 export default defineConfig({
   extends: [
     createRecommendedOxlintConfig({
-      exportFileExceptions: { frameworkFilePatterns: ["playwright.config.ts"] },
+      exportFileExceptions: {
+        frameworkFilePatterns: ["playwright.config.ts", "playwright.pwa.config.ts"],
+      },
       testStoryFileExceptions: { frameworkFilePatterns: ["e2e/**"] },
     }),
   ],
