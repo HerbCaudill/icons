@@ -12,7 +12,7 @@ test("installs an update while each window is hidden, once its draft is gone", a
     await page.getByRole("searchbox", { name: "Filter icons" }).fill("arrow-left")
     const other = await context.newPage()
     await other.goto(origin)
-    await other.keyboard.press("Shift")
+    await touch(other)
     await addDraft(other)
     await mark(page)
     await mark(other)
@@ -40,6 +40,30 @@ test("installs an update while each window is hidden, once its draft is gone", a
   })
 })
 
+test("reloads a window whose update activated before the app was watching", async ({
+  page,
+  baseURL,
+}) => {
+  await withReleases(baseURL!, async (origin, release) => {
+    // Hold back the registration, as a slow start would, until the new worker is active.
+    await page.addInitScript(() => {
+      const register = ServiceWorkerContainer.prototype.register
+      const held = new Promise<void>(resolve => Object.assign(window, { startWatching: resolve }))
+      ServiceWorkerContainer.prototype.register = async function (...options) {
+        const registration = await register.apply(this, options)
+        await held
+        return registration
+      }
+    })
+    await startInUse(page, origin)
+    await mark(page)
+    await release(page, { activateAtOnce: true })
+    await page.evaluate(() => (window as unknown as { startWatching: () => void }).startWatching())
+    await Promise.all([page.waitForEvent("load"), hide(page)])
+    expect(await isMarked(page)).toBe(false)
+  })
+})
+
 test("reloads a window the worker never took control of", async ({ page, baseURL }) => {
   await withReleases(baseURL!, async (origin, release) => {
     // A first visit stays uncontrolled, so the browser never reports a controller change.
@@ -48,7 +72,7 @@ test("reloads a window the worker never took control of", async ({ page, baseURL
       await navigator.serviceWorker.ready
     })
     expect(await page.evaluate(() => navigator.serviceWorker.controller)).toBeNull()
-    await page.keyboard.press("Shift")
+    await touch(page)
     await mark(page)
     await release(page)
     await Promise.all([page.waitForEvent("load"), hide(page)])
@@ -101,7 +125,7 @@ async function withReleases(
   /** The production preview being proxied. */
   baseURL: string,
   /** The test, given the proxy origin and a function that publishes and detects a release. */
-  run: (origin: string, release: (page: Page) => Promise<void>) => Promise<void>,
+  run: (origin: string, release: Release) => Promise<void>,
 ) {
   // Chrome bypasses request interception when fetching an updated worker.
   let released = false
@@ -122,22 +146,36 @@ async function withReleases(
   })
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  /** Publish the new worker and wait until the browser holds it in waiting, or has activated it. */
-  const release = async (page: Page) => {
+  /** Publish the new worker and wait until the browser holds it in waiting or has activated it. */
+  const release: Release = async (page, { activateAtOnce = false } = {}) => {
     released = true
-    await page.evaluate(async () => {
-      const registration = await navigator.serviceWorker.getRegistration()
-      Object.assign(window, { previousWorker: registration!.active })
-      await registration!.update()
-    })
-    // A new worker skips waiting when no window is under the old one's control.
+    await page.evaluate(async activateAtOnce => {
+      const registration = (await navigator.serviceWorker.getRegistration())!
+      Object.assign(window, { previousWorker: registration.active })
+      await registration.update()
+      const worker = registration.installing ?? registration.waiting
+      if (!activateAtOnce || !worker) return
+      // Skip waiting the moment it installs, as a window hidden at that moment would.
+      await new Promise<void>(resolve => {
+        const installed = () => {
+          if (worker.state !== "installed") return
+          worker.removeEventListener("statechange", installed)
+          worker.postMessage({ type: "SKIP_WAITING" })
+          resolve()
+        }
+        worker.addEventListener("statechange", installed)
+        installed()
+      })
+    }, activateAtOnce)
+    // A new worker skips waiting by itself when no window is under the old one's control.
     await expect
       .poll(() =>
-        page.evaluate(async () => {
+        page.evaluate(async activateAtOnce => {
           const registration = await navigator.serviceWorker.getRegistration()
           const previous = (window as Window & { previousWorker?: ServiceWorker }).previousWorker
-          return !!registration?.waiting || registration?.active !== previous
-        }),
+          const replaced = registration?.active !== previous
+          return activateAtOnce ? replaced : !!registration?.waiting || replaced
+        }, activateAtOnce),
       )
       .toBe(true)
   }
@@ -163,7 +201,17 @@ async function startInUse(
     await navigator.serviceWorker.ready
   })
   await page.reload()
-  // A start counts as unnoticed until the first input.
+  await touch(page)
+}
+
+/** Touch the app once it is listening. A start counts as unnoticed until the first input. */
+async function touch(
+  /** The page to touch. */
+  page: Page,
+) {
+  // The page finishes loading before React mounts the app, and listeners follow the first render.
+  await expect(page.locator("#root")).not.toBeEmpty()
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 100)))
   await page.keyboard.press("Shift")
 }
 
@@ -215,3 +263,10 @@ async function hide(
     document.dispatchEvent(new Event("visibilitychange"))
   })
 }
+
+type Release = (
+  /** The page that asks the browser to check for the new worker. */
+  page: Page,
+  /** Whether to activate the new worker the moment it installs. */
+  options?: { activateAtOnce?: boolean },
+) => Promise<void>

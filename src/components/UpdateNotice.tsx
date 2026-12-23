@@ -69,6 +69,9 @@ export function UpdateNotice(
       changed()
     }
 
+    // The worker this window started under, to tell whether another replaced it before we could watch.
+    const startedUnder = navigator.serviceWorker?.controller
+
     current.activate = registerSW({
       onRegisteredSW: (_url, registration) => {
         current.registration = registration
@@ -80,6 +83,7 @@ export function UpdateNotice(
           watch(registration.installing)
         }
         watchUpdates()
+        if (startedUnder && registration.active && registration.active !== startedUnder) activated()
         registration.addEventListener("updatefound", watchUpdates)
       },
       onNeedRefresh: found,
